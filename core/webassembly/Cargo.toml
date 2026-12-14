@@ -14,12 +14,14 @@ rust-version.workspace = true
 [dependencies]
 boa_engine.workspace = true
 boa_gc.workspace = true
-wasmtime = { version = "48", default-features = false, features = ["std", "runtime", "cranelift", "gc", "gc-drc"] }
+wasmtime = { version = "48", default-features = false, features = ["std", "runtime", "cranelift", "gc", "gc-drc", "parallel-compilation"] }
 wasmparser = { version = "0.254", default-features = false, features = ["std"] }
 
 [features]
 # Run WebAssembly on wasmtime's Pulley interpreter instead of compiling it to machine code.
 pulley = ["wasmtime/pulley"]
+# wasmtime's baseline compiler, for a faster start (`Config::strategy(Strategy::Winch)`).
+winch = ["wasmtime/winch"]
 
 [dev-dependencies]
 indoc.workspace = true
