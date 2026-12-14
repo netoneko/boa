@@ -1,0 +1,29 @@
+# AI-generated (Claude Opus 5.5, Anthropic) for the Boa WebAssembly JS API, issue boa-dev/boa#4379.
+[package]
+name = "boa_webassembly"
+description = "The WebAssembly JavaScript API for the Boa JavaScript engine, backed by wasmtime."
+keywords = ["javascript", "js", "wasm", "webassembly", "wasmtime"]
+categories = ["wasm", "web-programming"]
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+boa_engine.workspace = true
+boa_gc.workspace = true
+wasmtime = { version = "48", default-features = false, features = ["std", "runtime", "cranelift", "gc", "gc-drc"] }
+wasmparser = { version = "0.254", default-features = false, features = ["std"] }
+
+[features]
+# Run WebAssembly on wasmtime's Pulley interpreter instead of compiling it to machine code.
+pulley = ["wasmtime/pulley"]
+
+[dev-dependencies]
+indoc.workspace = true
+wat = "1"
+
+[lints]
+workspace = true
