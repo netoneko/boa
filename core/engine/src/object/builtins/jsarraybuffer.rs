@@ -132,6 +132,60 @@ impl JsArrayBuffer {
         Ok(Self { inner: obj })
     }
 
+    /// Creates a fixed-length array buffer over `len` bytes of memory the embedder owns, without
+    /// copying: writes from JavaScript are visible at `ptr` and the other way round. This is what
+    /// `WebAssembly.Memory.prototype.buffer` is made of.
+    ///
+    /// `owner` keeps the memory alive and is dropped when the last buffer over it is collected. The
+    /// buffer cannot be resized or transferred; [`Self::detach_external`] with `detach_key` detaches
+    /// it, and a key other than `undefined` keeps JavaScript from detaching it itself.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be non-null, aligned to 64 bytes, and valid for reads and writes of `len` bytes for
+    /// as long as `owner` is alive or until the buffer is detached. Nothing else may read or write
+    /// the region while JavaScript or Boa runs; the embedder may touch it only between calls into
+    /// the engine (for example while WebAssembly code runs on it).
+    ///
+    /// # Errors
+    ///
+    /// Throws a `RangeError` if `ptr` is not 64-byte aligned.
+    pub unsafe fn from_external(
+        ptr: *mut u8,
+        len: usize,
+        owner: std::rc::Rc<dyn std::any::Any>,
+        detach_key: JsValue,
+        context: &mut Context,
+    ) -> JsResult<Self> {
+        if ptr.is_null() || !ptr.addr().is_multiple_of(64) {
+            return Err(JsNativeError::range()
+                .with_message("external ArrayBuffer memory must be non-null and 64-byte aligned")
+                .into());
+        }
+        let prototype = context.intrinsics().constructors().array_buffer().prototype();
+        // SAFETY: the caller's contract is `ArrayBuffer::from_external`'s.
+        let data = unsafe { ArrayBuffer::from_external(ptr, len, owner, detach_key) };
+        let obj = JsObject::new(context.root_shape(), prototype, data);
+        Ok(Self { inner: obj })
+    }
+
+    /// Detaches a buffer made by [`Self::from_external`] (or any buffer, whose bytes are then
+    /// dropped). Detaching one that is already detached does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Throws a `TypeError` if `detach_key` is not the buffer's detach key.
+    pub fn detach_external(&self, detach_key: &JsValue) -> JsResult<()> {
+        self.inner.borrow_mut().data_mut().detach(detach_key).map(drop)
+    }
+
+    /// Whether the buffer's bytes are owned by the embedder (see [`Self::from_external`]).
+    #[inline]
+    #[must_use]
+    pub fn is_external(&self) -> bool {
+        self.inner.borrow().data().is_external()
+    }
+
     /// Set a maximum length for the underlying array buffer.
     #[inline]
     #[must_use]

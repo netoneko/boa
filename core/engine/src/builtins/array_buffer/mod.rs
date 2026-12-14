@@ -197,12 +197,61 @@ impl BufferObject {
     }
 }
 
+/// The bytes of an [`ArrayBuffer`]: allocated by Boa, or a region owned by the embedder.
+#[derive(Clone)]
+enum Block {
+    Owned(AlignedVec<u8>),
+    External(ExternalBlock),
+}
+
+/// A region of memory that Boa did not allocate and never frees, resizes or moves.
+#[derive(Clone)]
+struct ExternalBlock {
+    ptr: std::ptr::NonNull<u8>,
+    len: usize,
+    /// Keeps the region alive for as long as any buffer over it exists.
+    _owner: std::rc::Rc<dyn std::any::Any>,
+}
+
+impl std::fmt::Debug for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owned(v) => f.debug_tuple("Owned").field(&v.len()).finish(),
+            Self::External(e) => f.debug_tuple("External").field(&e.len).finish(),
+        }
+    }
+}
+
+impl Deref for Block {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(v) => v,
+            // SAFETY: `ArrayBuffer::from_external` requires the region to be valid for `len` bytes,
+            // aligned, and not accessed by anything else while Boa holds a borrow of it; `_owner`
+            // keeps it alive.
+            Self::External(e) => unsafe { std::slice::from_raw_parts(e.ptr.as_ptr(), e.len) },
+        }
+    }
+}
+
+impl DerefMut for Block {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Owned(v) => v,
+            // SAFETY: as in `deref`.
+            Self::External(e) => unsafe { std::slice::from_raw_parts_mut(e.ptr.as_ptr(), e.len) },
+        }
+    }
+}
+
 /// The internal representation of an `ArrayBuffer` object.
 #[derive(Debug, Clone, Trace, Finalize, JsData)]
 pub struct ArrayBuffer {
     /// The `[[ArrayBufferData]]` internal slot.
     #[unsafe_ignore_trace]
-    data: Option<AlignedVec<u8>>,
+    data: Option<Block>,
 
     /// The `[[ArrayBufferMaxByteLength]]` internal slot.
     max_byte_len: Option<u64>,
@@ -214,14 +263,51 @@ pub struct ArrayBuffer {
 impl ArrayBuffer {
     pub(crate) fn from_data(data: AlignedVec<u8>, detach_key: JsValue) -> Self {
         Self {
-            data: Some(data),
+            data: Some(Block::Owned(data)),
             max_byte_len: None,
             detach_key,
         }
     }
 
+    /// Creates a fixed-length buffer over `len` bytes at `ptr`, which the embedder owns.
+    ///
+    /// Boa never frees, resizes or moves the region; `owner` is dropped when the last buffer over it
+    /// is collected. Such a buffer cannot be transferred, and only [`Self::detach`] with
+    /// `detach_key` detaches it (a WebAssembly `Memory` gives each `buffer` a key only it holds).
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be non-null, aligned to 64 bytes, and valid for reads and writes of `len` bytes for
+    /// as long as `owner` is alive or until the buffer is detached. Nothing else may read or write
+    /// the region while JavaScript or Boa runs; the embedder may touch it only between calls into
+    /// the engine (for example while WebAssembly code runs on it).
+    pub(crate) unsafe fn from_external(
+        ptr: *mut u8,
+        len: usize,
+        owner: std::rc::Rc<dyn std::any::Any>,
+        detach_key: JsValue,
+    ) -> Self {
+        let ptr = std::ptr::NonNull::new(ptr).expect("external ArrayBuffer data must not be null");
+        assert!(ptr.as_ptr().addr().is_multiple_of(64), "external ArrayBuffer data must be 64-byte aligned");
+        Self {
+            data: Some(Block::External(ExternalBlock {
+                ptr,
+                len,
+                _owner: owner,
+            })),
+            max_byte_len: None,
+            detach_key,
+        }
+    }
+
+    /// Whether the bytes are owned by the embedder (see [`Self::from_external`]).
+    #[must_use]
+    pub fn is_external(&self) -> bool {
+        matches!(self.data, Some(Block::External(_)))
+    }
+
     pub(crate) fn len(&self) -> usize {
-        self.data.as_ref().map_or(0, AlignedVec::len)
+        self.data.as_deref().map_or(0, <[u8]>::len)
     }
 
     pub(crate) fn bytes(&self) -> Option<&[u8]> {
@@ -233,7 +319,10 @@ impl ArrayBuffer {
     }
 
     pub(crate) fn vec_mut(&mut self) -> Option<&mut AlignedVec<u8>> {
-        self.data.as_mut()
+        match self.data.as_mut()? {
+            Block::Owned(v) => Some(v),
+            Block::External(_) => None,
+        }
     }
 
     /// Sets the maximum byte length of the buffer, returning the previous value if present.
@@ -306,7 +395,11 @@ impl ArrayBuffer {
                 .into());
         }
 
-        Ok(self.data.take())
+        match self.data.take() {
+            Some(Block::Owned(v)) => Ok(Some(v)),
+            // The embedder owns the bytes: there is nothing to hand back.
+            Some(Block::External(_)) | None => Ok(None),
+        }
     }
 
     /// `IsDetachedBuffer ( arrayBuffer )`
@@ -736,10 +829,19 @@ impl ArrayBuffer {
         };
 
         // 5. If IsDetachedBuffer(arrayBuffer) is true, throw a TypeError exception.
-        let Some(mut bytes) = buf.borrow_mut().data_mut().data.take() else {
-            return Err(JsNativeError::typ()
-                .with_message("cannot transfer a detached buffer")
-                .into());
+        let mut bytes = match buf.borrow_mut().data_mut().data.take() {
+            Some(Block::Owned(bytes)) => bytes,
+            Some(external @ Block::External(_)) => {
+                buf.borrow_mut().data_mut().data = Some(external);
+                return Err(JsNativeError::typ()
+                    .with_message("cannot transfer a buffer whose memory is owned by the host")
+                    .into());
+            }
+            None => {
+                return Err(JsNativeError::typ()
+                    .with_message("cannot transfer a detached buffer")
+                    .into());
+            }
         };
 
         // 6. If preserveResizability is preserve-resizability and IsResizableArrayBuffer(arrayBuffer)
@@ -755,7 +857,7 @@ impl ArrayBuffer {
 
         // 8. If arrayBuffer.[[ArrayBufferDetachKey]] is not undefined, throw a TypeError exception.
         if !buf.borrow().data().detach_key.is_undefined() {
-            buf.borrow_mut().data_mut().data = Some(bytes);
+            buf.borrow_mut().data_mut().data = Some(Block::Owned(bytes));
             return Err(JsNativeError::typ()
                 .with_message("cannot transfer a buffer with a detach key")
                 .into());
@@ -775,7 +877,7 @@ impl ArrayBuffer {
         // 16. Return newBuffer.
         if let Some(new_max_len) = new_max_len {
             if new_len > new_max_len {
-                buf.borrow_mut().data_mut().data = Some(bytes);
+                buf.borrow_mut().data_mut().data = Some(Block::Owned(bytes));
                 return Err(JsNativeError::range()
                     .with_message("`length` cannot be bigger than `maxByteLength`")
                     .into());
@@ -799,7 +901,7 @@ impl ArrayBuffer {
             context.root_shape(),
             prototype,
             ArrayBuffer {
-                data: Some(bytes),
+                data: Some(Block::Owned(bytes)),
                 max_byte_len: new_max_len,
                 detach_key: JsValue::undefined(),
             },
@@ -852,7 +954,7 @@ impl ArrayBuffer {
             Self {
                 // 6. Set obj.[[ArrayBufferData]] to block.
                 // 7. Set obj.[[ArrayBufferByteLength]] to byteLength.
-                data: Some(block),
+                data: Some(Block::Owned(block)),
                 // 8. If allocatingResizableBuffer is true, then
                 //    c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
                 max_byte_len,

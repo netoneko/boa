@@ -309,3 +309,53 @@ fn shared_array_buffer_slice_empty() {
         TestAction::assert("result.length === 0"),
     ]);
 }
+
+#[test]
+fn external_array_buffer_aliases_host_memory() {
+    use crate::{Context, JsValue, js_string, object::builtins::JsArrayBuffer};
+    use aligned_vec::AVec;
+
+    let context = &mut Context::default();
+    let mut host: AVec<u8, aligned_vec::ConstAlign<64>> = AVec::from_iter(64, [1u8, 2, 3, 4]);
+    let ptr = host.as_mut_ptr();
+    let owner: std::rc::Rc<dyn std::any::Any> = std::rc::Rc::new(());
+    let key = JsValue::from(js_string!("host"));
+    // SAFETY: `host` outlives the buffer's use below and is not touched while JavaScript runs.
+    let buf = unsafe { JsArrayBuffer::from_external(ptr, 4, owner, key.clone(), context) }
+        .expect("aligned memory");
+    assert!(buf.is_external());
+    context
+        .global_object()
+        .set(js_string!("buf"), buf.clone(), false, context)
+        .expect("set");
+
+    let v = context
+        .eval(crate::Source::from_bytes("const u = new Uint8Array(buf); u[0] = 9; u[1] + u[3]"))
+        .expect("eval");
+    assert_eq!(v, JsValue::from(6));
+    // SAFETY: no JavaScript is running.
+    assert_eq!(unsafe { *ptr }, 9);
+    // SAFETY: as above.
+    unsafe { *ptr.add(2) = 7 };
+    assert_eq!(
+        context.eval(crate::Source::from_bytes("u[2]")).expect("eval"),
+        JsValue::from(7)
+    );
+
+    // JavaScript can neither detach (transfer) nor resize it.
+    assert!(context.eval(crate::Source::from_bytes("buf.transfer()")).is_err());
+    assert!(context.eval(crate::Source::from_bytes("buf.resize(8)")).is_err());
+    assert_eq!(
+        context.eval(crate::Source::from_bytes("u[0]")).expect("eval"),
+        JsValue::from(9)
+    );
+
+    // The wrong key does not detach; the right one does, and the views see a detached buffer.
+    assert!(buf.detach_external(&JsValue::undefined()).is_err());
+    buf.detach_external(&key).expect("detach");
+    assert_eq!(
+        context.eval(crate::Source::from_bytes("[buf.byteLength, u.length]")).expect("eval").display().to_string(),
+        "[ 0, 0 ]"
+    );
+    drop(host);
+}
