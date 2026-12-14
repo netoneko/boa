@@ -46,7 +46,6 @@ boa_parser = { version = "~0.22.0", path = "core/parser" }
 boa_runtime = { version = "~0.22.0", path = "core/runtime" }
 boa_string = { version = "~0.22.0", path = "core/string" }
 boa_wintertc = { version = "~0.22.0", path = "core/wintertc" }
-boa_webassembly = { version = "~0.22.0", path = "core/webassembly" }
 
 # Utility Repo Crates
 tag_ptr = { version = "~0.1.0", path = "utils/tag_ptr" }

@@ -330,7 +330,9 @@ fn external_array_buffer_aliases_host_memory() {
         .expect("set");
 
     let v = context
-        .eval(crate::Source::from_bytes("const u = new Uint8Array(buf); u[0] = 9; u[1] + u[3]"))
+        .eval(crate::Source::from_bytes(
+            "const u = new Uint8Array(buf); u[0] = 9; u[1] + u[3]",
+        ))
         .expect("eval");
     assert_eq!(v, JsValue::from(6));
     // SAFETY: no JavaScript is running.
@@ -338,15 +340,27 @@ fn external_array_buffer_aliases_host_memory() {
     // SAFETY: as above.
     unsafe { *ptr.add(2) = 7 };
     assert_eq!(
-        context.eval(crate::Source::from_bytes("u[2]")).expect("eval"),
+        context
+            .eval(crate::Source::from_bytes("u[2]"))
+            .expect("eval"),
         JsValue::from(7)
     );
 
     // JavaScript can neither detach (transfer) nor resize it.
-    assert!(context.eval(crate::Source::from_bytes("buf.transfer()")).is_err());
-    assert!(context.eval(crate::Source::from_bytes("buf.resize(8)")).is_err());
+    assert!(
+        context
+            .eval(crate::Source::from_bytes("buf.transfer()"))
+            .is_err()
+    );
+    assert!(
+        context
+            .eval(crate::Source::from_bytes("buf.resize(8)"))
+            .is_err()
+    );
     assert_eq!(
-        context.eval(crate::Source::from_bytes("u[0]")).expect("eval"),
+        context
+            .eval(crate::Source::from_bytes("u[0]"))
+            .expect("eval"),
         JsValue::from(9)
     );
 
@@ -354,7 +368,11 @@ fn external_array_buffer_aliases_host_memory() {
     assert!(buf.detach_external(&JsValue::undefined()).is_err());
     buf.detach_external(&key).expect("detach");
     assert_eq!(
-        context.eval(crate::Source::from_bytes("[buf.byteLength, u.length]")).expect("eval").display().to_string(),
+        context
+            .eval(crate::Source::from_bytes("[buf.byteLength, u.length]"))
+            .expect("eval")
+            .display()
+            .to_string(),
         "[ 0, 0 ]"
     );
     drop(host);

@@ -140,7 +140,11 @@ impl Wasm {
 
     /// Runs `f` (which enters Wasm) with `context` available to the imports it calls, then
     /// detaches any buffer whose memory grew or moved.
-    pub(crate) fn enter<R>(&self, context: &mut Context, f: impl FnOnce(StoreContextMut<'_, Host>) -> R) -> R {
+    pub(crate) fn enter<R>(
+        &self,
+        context: &mut Context,
+        f: impl FnOnce(StoreContextMut<'_, Host>) -> R,
+    ) -> R {
         let previous = self.context.replace(context);
         let r = f(self.cx());
         self.context.set(previous);
@@ -150,7 +154,12 @@ impl Wasm {
 
     /// Turns a failed call into the error JavaScript sees: the exception that unwound through
     /// Wasm, a `RuntimeError` for a trap, or `otherwise` (a `LinkError` when instantiating).
-    pub(crate) fn error(&self, e: &wasmtime::Error, otherwise: &JsObject, context: &mut Context) -> JsError {
+    pub(crate) fn error(
+        &self,
+        e: &wasmtime::Error,
+        otherwise: &JsObject,
+        context: &mut Context,
+    ) -> JsError {
         if let Some(pending) = self.pending.borrow_mut().take() {
             return pending;
         }
@@ -181,7 +190,11 @@ impl Wasm {
     }
 
     /// `memory.buffer`: the current `ArrayBuffer` over `memory`, made anew after it grows.
-    pub(crate) fn buffer(self: &Rc<Self>, memory: Memory, context: &mut Context) -> JsResult<JsArrayBuffer> {
+    pub(crate) fn buffer(
+        self: &Rc<Self>,
+        memory: Memory,
+        context: &mut Context,
+    ) -> JsResult<JsArrayBuffer> {
         self.refresh_buffers();
         let (ptr, len) = {
             let cx = self.cx();
@@ -197,17 +210,31 @@ impl Wasm {
         // `owner` guarantees, and until the memory moves; `refresh_buffers` detaches the buffer
         // before JavaScript can run after a move or growth. WebAssembly touches the bytes only while
         // it runs, which is never while Boa holds a borrow of them.
-        let buffer = unsafe { JsArrayBuffer::from_external(ptr, len, owner, key.clone(), context)? };
-        self.buffers.borrow_mut().push(Buffer { memory, ptr: ptr.addr(), len, array: buffer.clone(), key });
+        let buffer =
+            unsafe { JsArrayBuffer::from_external(ptr, len, owner, key.clone(), context)? };
+        self.buffers.borrow_mut().push(Buffer {
+            memory,
+            ptr: ptr.addr(),
+            len,
+            array: buffer.clone(),
+            key,
+        });
         Ok(buffer)
     }
 
     /// The `WebAssembly.Memory` object for `memory`, made on first use.
-    pub(crate) fn memory_object(self: &Rc<Self>, memory: Memory, make: impl FnOnce() -> JsObject) -> JsObject {
+    pub(crate) fn memory_object(
+        self: &Rc<Self>,
+        memory: Memory,
+        make: impl FnOnce() -> JsObject,
+    ) -> JsObject {
         let base = memory.data_ptr(self.cx()).addr();
         let mut memories = self.memories.borrow_mut();
         // A memory's reservation is its own, so its base identifies it among live memories.
-        if let Some((_, o)) = memories.iter().find(|(m, _)| m.data_ptr(self.cx()).addr() == base) {
+        if let Some((_, o)) = memories
+            .iter()
+            .find(|(m, _)| m.data_ptr(self.cx()).addr() == base)
+        {
             return o.clone();
         }
         let o = make();
@@ -229,7 +256,12 @@ pub(crate) fn make_error(ctor: &JsObject, message: &str, context: &mut Context) 
 }
 
 /// Converts a JavaScript value to a Wasm value of type `ty` (`ToWebAssemblyValue`).
-pub(crate) fn to_wasm(wasm: &Rc<Wasm>, v: &JsValue, ty: &ValType, context: &mut Context) -> JsResult<Val> {
+pub(crate) fn to_wasm(
+    wasm: &Rc<Wasm>,
+    v: &JsValue,
+    ty: &ValType,
+    context: &mut Context,
+) -> JsResult<Val> {
     Ok(match ty {
         ValType::I32 => Val::I32(v.to_i32(context)?),
         ValType::I64 => Val::I64(v.to_big_int64(context)?),
@@ -237,17 +269,23 @@ pub(crate) fn to_wasm(wasm: &Rc<Wasm>, v: &JsValue, ty: &ValType, context: &mut 
         ValType::F32 => Val::F32((v.to_number(context)? as f32).to_bits()),
         ValType::F64 => Val::F64(v.to_number(context)?.to_bits()),
         ValType::V128 => {
-            return Err(JsNativeError::typ().with_message("v128 values cannot cross into JavaScript").into());
+            return Err(JsNativeError::typ()
+                .with_message("v128 values cannot cross into JavaScript")
+                .into());
         }
         ValType::Ref(r) => match r.heap_type() {
             HeapType::Func | HeapType::ConcreteFunc(_) | HeapType::NoFunc => {
                 if v.is_null() {
                     Val::FuncRef(None)
                 } else {
-                    let f = v.as_object().and_then(|o| wasm.funcs.borrow().get(&o).copied());
+                    let f = v
+                        .as_object()
+                        .and_then(|o| wasm.funcs.borrow().get(&o).copied());
                     let Some(f) = f else {
                         return Err(JsNativeError::typ()
-                            .with_message("a funcref must be null or an exported WebAssembly function")
+                            .with_message(
+                                "a funcref must be null or an exported WebAssembly function",
+                            )
                             .into());
                     };
                     Val::FuncRef(Some(f))
@@ -283,9 +321,11 @@ pub(crate) fn to_js(wasm: &Rc<Wasm>, v: &Val, context: &mut Context) -> JsResult
         Val::I64(i) => JsBigInt::from(*i).into(),
         Val::F32(bits) => f64::from(f32::from_bits(*bits)).into(),
         Val::F64(bits) => f64::from_bits(*bits).into(),
-        Val::FuncRef(None) | Val::ExternRef(None) | Val::AnyRef(None) | Val::ExnRef(None) | Val::ContRef(None) => {
-            JsValue::null()
-        }
+        Val::FuncRef(None)
+        | Val::ExternRef(None)
+        | Val::AnyRef(None)
+        | Val::ExnRef(None)
+        | Val::ContRef(None) => JsValue::null(),
         Val::FuncRef(Some(f)) => func_to_js(wasm, *f, context).into(),
         Val::ExternRef(Some(r)) => extern_to_js(wasm, *r),
         _ => {
@@ -297,7 +337,11 @@ pub(crate) fn to_js(wasm: &Rc<Wasm>, v: &Val, context: &mut Context) -> JsResult
 }
 
 fn extern_to_js(wasm: &Rc<Wasm>, r: Rooted<ExternRef>) -> JsValue {
-    let index = r.data(wasm.cx()).ok().flatten().and_then(|d| d.downcast_ref::<usize>().copied());
+    let index = r
+        .data(wasm.cx())
+        .ok()
+        .flatten()
+        .and_then(|d| d.downcast_ref::<usize>().copied());
     index
         .and_then(|i| wasm.externs.borrow().get(i).cloned())
         .unwrap_or_default()
@@ -331,7 +375,12 @@ pub(crate) fn func_to_js(wasm: &Rc<Wasm>, func: Func, context: &mut Context) -> 
 pub(crate) struct FuncCapture(#[unsafe_ignore_trace] pub(crate) Func);
 
 /// Calls an exported Wasm function from JavaScript.
-pub(crate) fn call(wasm: &Rc<Wasm>, func: Func, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+pub(crate) fn call(
+    wasm: &Rc<Wasm>,
+    func: Func,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
     let ty = func.ty(wasm.cx());
     let params = ty
         .params()
@@ -348,7 +397,10 @@ pub(crate) fn call(wasm: &Rc<Wasm>, func: Func, args: &[JsValue], context: &mut 
         [] => Ok(JsValue::undefined()),
         [v] => to_js(wasm, v, context),
         vs => {
-            let values = vs.iter().map(|v| to_js(wasm, v, context)).collect::<JsResult<Vec<_>>>()?;
+            let values = vs
+                .iter()
+                .map(|v| to_js(wasm, v, context))
+                .collect::<JsResult<Vec<_>>>()?;
             Ok(boa_engine::object::builtins::JsArray::from_iter(values, context).into())
         }
     }
@@ -379,7 +431,9 @@ fn host_call(
     out: &mut [Val],
 ) -> wasmtime::Result<()> {
     let Some(wasm) = caller.data().wasm.upgrade() else {
-        return Err(wasmtime::Error::msg("the realm's WebAssembly state is gone"));
+        return Err(wasmtime::Error::msg(
+            "the realm's WebAssembly state is gone",
+        ));
     };
     let previous = wasm.caller.replace(std::ptr::from_mut(caller).cast());
     let r = host_call_js(&wasm, index, result_types, params, out);
@@ -390,24 +444,37 @@ fn host_call(
     })
 }
 
-fn host_call_js(wasm: &Rc<Wasm>, index: usize, result_types: &[ValType], params: &[Val], out: &mut [Val]) -> JsResult<()> {
+fn host_call_js(
+    wasm: &Rc<Wasm>,
+    index: usize,
+    result_types: &[ValType],
+    params: &[Val],
+    out: &mut [Val],
+) -> JsResult<()> {
     wasm.refresh_buffers();
     let context = wasm.context.get();
     if context.is_null() {
-        return Err(JsNativeError::error().with_message("WebAssembly called JavaScript with no context").into());
+        return Err(JsNativeError::error()
+            .with_message("WebAssembly called JavaScript with no context")
+            .into());
     }
     // SAFETY: `enter` set this from the `&mut Context` of the JavaScript call that is running the
     // WebAssembly that called us; that call does not use it until WebAssembly returns.
     let context = unsafe { &mut *context };
     let callable = wasm.callables.borrow()[index].clone();
-    let args = params.iter().map(|v| to_js(wasm, v, context)).collect::<JsResult<Vec<_>>>()?;
+    let args = params
+        .iter()
+        .map(|v| to_js(wasm, v, context))
+        .collect::<JsResult<Vec<_>>>()?;
     let ret = callable.call(&JsValue::undefined(), &args, context)?;
     match result_types {
         [] => {}
         [t] => out[0] = to_wasm(wasm, &ret, t, context)?,
         ts => {
             let Some(o) = ret.as_object() else {
-                return Err(JsNativeError::typ().with_message("a multi-value import must return an array").into());
+                return Err(JsNativeError::typ()
+                    .with_message("a multi-value import must return an array")
+                    .into());
             };
             for (i, t) in ts.iter().enumerate() {
                 let v = o.get(i, context)?;
@@ -434,7 +501,12 @@ pub(crate) fn default_val(ty: &ValType) -> Val {
 }
 
 /// A table element from a JavaScript value.
-pub(crate) fn to_ref(wasm: &Rc<Wasm>, v: &JsValue, ty: &ValType, context: &mut Context) -> JsResult<Ref> {
+pub(crate) fn to_ref(
+    wasm: &Rc<Wasm>,
+    v: &JsValue,
+    ty: &ValType,
+    context: &mut Context,
+) -> JsResult<Ref> {
     to_wasm(wasm, v, ty, context)?
         .ref_()
         .ok_or_else(|| JsNativeError::typ().with_message("not a reference").into())

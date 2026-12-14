@@ -288,7 +288,10 @@ impl ArrayBuffer {
         detach_key: JsValue,
     ) -> Self {
         let ptr = std::ptr::NonNull::new(ptr).expect("external ArrayBuffer data must not be null");
-        assert!(ptr.as_ptr().addr().is_multiple_of(64), "external ArrayBuffer data must be 64-byte aligned");
+        assert!(
+            ptr.as_ptr().addr().is_multiple_of(64),
+            "external ArrayBuffer data must be 64-byte aligned"
+        );
         Self {
             data: Some(Block::External(ExternalBlock {
                 ptr,

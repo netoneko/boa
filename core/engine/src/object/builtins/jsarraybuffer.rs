@@ -162,7 +162,11 @@ impl JsArrayBuffer {
                 .with_message("external ArrayBuffer memory must be non-null and 64-byte aligned")
                 .into());
         }
-        let prototype = context.intrinsics().constructors().array_buffer().prototype();
+        let prototype = context
+            .intrinsics()
+            .constructors()
+            .array_buffer()
+            .prototype();
         // SAFETY: the caller's contract is `ArrayBuffer::from_external`'s.
         let data = unsafe { ArrayBuffer::from_external(ptr, len, owner, detach_key) };
         let obj = JsObject::new(context.root_shape(), prototype, data);
@@ -176,7 +180,11 @@ impl JsArrayBuffer {
     ///
     /// Throws a `TypeError` if `detach_key` is not the buffer's detach key.
     pub fn detach_external(&self, detach_key: &JsValue) -> JsResult<()> {
-        self.inner.borrow_mut().data_mut().detach(detach_key).map(drop)
+        self.inner
+            .borrow_mut()
+            .data_mut()
+            .detach(detach_key)
+            .map(drop)
     }
 
     /// Whether the buffer's bytes are owned by the embedder (see [`Self::from_external`]).

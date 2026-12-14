@@ -41,7 +41,9 @@ pub use wasmtime::{Config, Engine};
 #[must_use]
 pub fn default_config() -> Config {
     let mut c = Config::new();
-    c.wasm_memory64(true).wasm_multi_memory(true).wasm_reference_types(true);
+    c.wasm_memory64(true)
+        .wasm_multi_memory(true)
+        .wasm_reference_types(true);
     c
 }
 
@@ -101,7 +103,12 @@ fn class(
         proto.function(native(*m, wasm), js_string!(*n), *len);
     }
     for (n, g, s) in fns {
-        proto.accessor(js_string!(n), Some(g), s, Attribute::CONFIGURABLE | Attribute::ENUMERABLE);
+        proto.accessor(
+            js_string!(n),
+            Some(g),
+            s,
+            Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+        );
     }
     proto.property(
         boa_engine::JsSymbol::to_string_tag(),
@@ -117,12 +124,20 @@ fn class(
         .into();
     ctor.define_property_or_throw(
         js_string!("prototype"),
-        PropertyDescriptor::builder().value(proto.clone()).writable(false).enumerable(false).configurable(false),
+        PropertyDescriptor::builder()
+            .value(proto.clone())
+            .writable(false)
+            .enumerable(false)
+            .configurable(false),
         context,
     )?;
     proto.define_property_or_throw(
         js_string!("constructor"),
-        PropertyDescriptor::builder().value(ctor.clone()).writable(true).enumerable(false).configurable(true),
+        PropertyDescriptor::builder()
+            .value(ctor.clone())
+            .writable(true)
+            .enumerable(false)
+            .configurable(true),
         context,
     )?;
     Ok((ctor, proto))
@@ -156,24 +171,18 @@ pub fn register_with_engine(engine: Engine, context: &mut Context) -> JsResult<(
     let error = |i: usize, context: &mut Context| -> JsResult<JsObject> {
         Ok(errors.get(i, context)?.as_object().expect("a class"))
     };
-    let (compile_error, link_error, runtime_error) = (error(0, context)?, error(1, context)?, error(2, context)?);
+    let (compile_error, link_error, runtime_error) =
+        (error(0, context)?, error(1, context)?, error(2, context)?);
 
-    let (module, module_proto) = class("Module", objects::module_ctor, &[], &[], &wasm, context)?;
-    let statics: [(&str, usize, Method); 3] = [
-        ("exports", 1, objects::module_exports),
-        ("imports", 1, objects::module_imports),
-        ("customSections", 2, objects::module_custom_sections),
-    ];
-    for (n, len, f) in statics {
-        let f = function(n, len, f, &wasm, context);
-        module.define_property_or_throw(
-            js_string!(n),
-            PropertyDescriptor::builder().value(f).writable(true).enumerable(true).configurable(true),
-            context,
-        )?;
-    }
-    let (instance, instance_proto) =
-        class("Instance", objects::instance_ctor, &[], &[("exports", objects::instance_exports, None)], &wasm, context)?;
+    let (module, module_proto) = module_class(&wasm, context)?;
+    let (instance, instance_proto) = class(
+        "Instance",
+        objects::instance_ctor,
+        &[],
+        &[("exports", objects::instance_exports, None)],
+        &wasm,
+        context,
+    )?;
     let (memory, memory_proto) = class(
         "Memory",
         objects::memory_ctor,
@@ -185,7 +194,11 @@ pub fn register_with_engine(engine: Engine, context: &mut Context) -> JsResult<(
     let (table, table_proto) = class(
         "Table",
         objects::table_ctor,
-        &[("get", 1, objects::table_get), ("set", 1, objects::table_set), ("grow", 1, objects::table_grow)],
+        &[
+            ("get", 1, objects::table_get),
+            ("set", 1, objects::table_set),
+            ("grow", 1, objects::table_grow),
+        ],
         &[("length", objects::table_length, None)],
         &wasm,
         context,
@@ -194,7 +207,11 @@ pub fn register_with_engine(engine: Engine, context: &mut Context) -> JsResult<(
         "Global",
         objects::global_ctor,
         &[("valueOf", 0, objects::global_value)],
-        &[("value", objects::global_value, Some(objects::global_set_value))],
+        &[(
+            "value",
+            objects::global_value,
+            Some(objects::global_set_value),
+        )],
         &wasm,
         context,
     )?;
@@ -211,54 +228,119 @@ pub fn register_with_engine(engine: Engine, context: &mut Context) -> JsResult<(
         })
         .expect("set once");
 
+    let ns = namespace(
+        &wasm,
+        [
+            ("Module", module),
+            ("Instance", instance),
+            ("Memory", memory),
+            ("Table", table),
+            ("Global", global),
+            ("CompileError", compile_error),
+            ("LinkError", link_error),
+            ("RuntimeError", runtime_error),
+        ],
+        context,
+    );
+    context.register_global_property(
+        js_string!("WebAssembly"),
+        ns,
+        Attribute::WRITABLE | Attribute::CONFIGURABLE,
+    )?;
+    Ok(())
+}
+
+/// `WebAssembly.Module`, with its static `exports`, `imports` and `customSections`.
+fn module_class(wasm: &Shared, context: &mut Context) -> JsResult<(JsObject, JsObject)> {
+    let (module, proto) = class("Module", objects::module_ctor, &[], &[], wasm, context)?;
+    let statics: [(&str, usize, Method); 3] = [
+        ("exports", 1, objects::module_exports),
+        ("imports", 1, objects::module_imports),
+        ("customSections", 2, objects::module_custom_sections),
+    ];
+    for (n, len, f) in statics {
+        let f = function(n, len, f, wasm, context);
+        module.define_property_or_throw(
+            js_string!(n),
+            PropertyDescriptor::builder()
+                .value(f)
+                .writable(true)
+                .enumerable(true)
+                .configurable(true),
+            context,
+        )?;
+    }
+    Ok((module, proto))
+}
+
+/// The `WebAssembly` object: the three functions and `classes`.
+fn namespace(wasm: &Shared, classes: [(&str, JsObject); 8], context: &mut Context) -> JsObject {
     let mut ns = ObjectInitializer::new(context);
-    ns.function(native(validate, &wasm), js_string!("validate"), 1)
-        .function(native(compile_fn, &wasm), js_string!("compile"), 1)
-        .function(native(instantiate_fn, &wasm), js_string!("instantiate"), 1);
-    for (n, v) in [
-        ("Module", module),
-        ("Instance", instance),
-        ("Memory", memory),
-        ("Table", table),
-        ("Global", global),
-        ("CompileError", compile_error),
-        ("LinkError", link_error),
-        ("RuntimeError", runtime_error),
-    ] {
-        ns.property(js_string!(n), v, Attribute::WRITABLE | Attribute::CONFIGURABLE);
+    ns.function(native(validate, wasm), js_string!("validate"), 1)
+        .function(native(compile_fn, wasm), js_string!("compile"), 1)
+        .function(native(instantiate_fn, wasm), js_string!("instantiate"), 1);
+    for (n, v) in classes {
+        ns.property(
+            js_string!(n),
+            v,
+            Attribute::WRITABLE | Attribute::CONFIGURABLE,
+        );
     }
     ns.property(
         boa_engine::JsSymbol::to_string_tag(),
         js_string!("WebAssembly"),
         Attribute::CONFIGURABLE,
     );
-    let ns = ns.build();
-    context.register_global_property(js_string!("WebAssembly"), ns, Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
-    Ok(())
+    ns.build()
 }
 
-fn validate(_: &JsValue, args: &[JsValue], wasm: &Shared, context: &mut Context) -> JsResult<JsValue> {
+fn validate(
+    _: &JsValue,
+    args: &[JsValue],
+    wasm: &Shared,
+    context: &mut Context,
+) -> JsResult<JsValue> {
     let bytes = buffer_source(args.get_or_undefined(0), context)?;
-    Ok(wasmtime::Module::validate(&wasm.engine, &bytes).is_ok().into())
+    Ok(wasmtime::Module::validate(&wasm.engine, &bytes)
+        .is_ok()
+        .into())
 }
 
-fn compile_fn(_: &JsValue, args: &[JsValue], wasm: &Shared, context: &mut Context) -> JsResult<JsValue> {
-    let r = buffer_source(args.get_or_undefined(0), context).and_then(|b| compile(wasm, b, context));
+fn compile_fn(
+    _: &JsValue,
+    args: &[JsValue],
+    wasm: &Shared,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let r =
+        buffer_source(args.get_or_undefined(0), context).and_then(|b| compile(wasm, b, context));
     Ok(JsPromise::from_result(r, context)?.into())
 }
 
 /// `instantiate(bytes, imports)` resolves to `{ module, instance }`; `instantiate(module, imports)`
 /// to the instance.
-fn instantiate_fn(_: &JsValue, args: &[JsValue], wasm: &Shared, context: &mut Context) -> JsResult<JsValue> {
+fn instantiate_fn(
+    _: &JsValue,
+    args: &[JsValue],
+    wasm: &Shared,
+    context: &mut Context,
+) -> JsResult<JsValue> {
     let source = args.get_or_undefined(0);
     let imports = args.get_or_undefined(1);
     let r = (|| -> JsResult<JsValue> {
-        if let Some(m) = source.as_object().and_then(|o| o.downcast_ref::<WasmModule>().map(|m| m.module.clone())) {
+        if let Some(m) = source
+            .as_object()
+            .and_then(|o| o.downcast_ref::<WasmModule>().map(|m| m.module.clone()))
+        {
             return Ok(instantiate(wasm, &m, imports, context)?.into());
         }
         let bytes = buffer_source(source, context)?;
         let module = compile(wasm, bytes, context)?;
-        let m = module.downcast_ref::<WasmModule>().expect("a module").module.clone();
+        let m = module
+            .downcast_ref::<WasmModule>()
+            .expect("a module")
+            .module
+            .clone();
         let instance = instantiate(wasm, &m, imports, context)?;
         let out = JsObject::with_object_proto(context.intrinsics());
         out.create_data_property_or_throw(js_string!("module"), module, context)?;

@@ -12,9 +12,15 @@ fn context() -> Context {
 fn run(context: &mut Context, wat: &str, code: &str) -> JsValue {
     let bytes = wat::parse_str(wat).expect("wat");
     let block = boa_engine::object::builtins::AlignedVec::from_slice(64, &bytes);
-    let buf = boa_engine::object::builtins::JsArrayBuffer::from_byte_block(block, context).expect("buffer");
-    context.global_object().set(js_string!("bytes"), buf, false, context).expect("set");
-    let v = context.eval(Source::from_bytes(code)).unwrap_or_else(|e| panic!("{code}: {e}"));
+    let buf = boa_engine::object::builtins::JsArrayBuffer::from_byte_block(block, context)
+        .expect("buffer");
+    context
+        .global_object()
+        .set(js_string!("bytes"), buf, false, context)
+        .expect("set");
+    let v = context
+        .eval(Source::from_bytes(code))
+        .unwrap_or_else(|e| panic!("{code}: {e}"));
     context.run_jobs().expect("jobs");
     v
 }
@@ -60,16 +66,43 @@ fn memory_buffer_aliases_and_detaches_on_grow() {
     assert_eq!(eval(c, "x.mem.buffer.byteLength"), "65536");
     assert_eq!(eval(c, "x.mem.buffer === x.mem.buffer"), "true");
     // Each side sees the other's writes.
-    assert_eq!(eval(c, "new Uint8Array(x.mem.buffer)[7] = 42; x.load(7)"), "42");
-    assert_eq!(eval(c, "x.store(9, 99); new Uint8Array(x.mem.buffer)[9]"), "99");
+    assert_eq!(
+        eval(c, "new Uint8Array(x.mem.buffer)[7] = 42; x.load(7)"),
+        "42"
+    );
+    assert_eq!(
+        eval(c, "x.store(9, 99); new Uint8Array(x.mem.buffer)[9]"),
+        "99"
+    );
     // JavaScript cannot detach it.
-    assert_eq!(eval(c, "try { x.mem.buffer.transfer(); 'no' } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(
+        eval(
+            c,
+            "try { x.mem.buffer.transfer(); 'no' } catch (e) { e instanceof TypeError }"
+        ),
+        "true"
+    );
     // Growing from JavaScript and from WebAssembly detaches the old buffer.
     assert_eq!(eval(c, "globalThis.old = x.mem.buffer; x.mem.grow(1)"), "1");
-    assert_eq!(eval(c, "[old.byteLength, x.mem.buffer.byteLength, new Uint8Array(x.mem.buffer)[7]]"), "[ 0, 131072, 42 ]");
+    assert_eq!(
+        eval(
+            c,
+            "[old.byteLength, x.mem.buffer.byteLength, new Uint8Array(x.mem.buffer)[7]]"
+        ),
+        "[ 0, 131072, 42 ]"
+    );
     assert_eq!(eval(c, "globalThis.old = x.mem.buffer; x.grow(1)"), "2");
-    assert_eq!(eval(c, "[old.byteLength, x.mem.buffer.byteLength]"), "[ 0, 196608 ]");
-    assert_eq!(eval(c, "try { x.mem.grow(5); 'no' } catch (e) { e instanceof RangeError }"), "true");
+    assert_eq!(
+        eval(c, "[old.byteLength, x.mem.buffer.byteLength]"),
+        "[ 0, 196608 ]"
+    );
+    assert_eq!(
+        eval(
+            c,
+            "try { x.mem.grow(5); 'no' } catch (e) { e instanceof RangeError }"
+        ),
+        "true"
+    );
 }
 
 #[test]
@@ -94,22 +127,68 @@ fn imports_reenter_and_exceptions_unwind() {
     assert_eq!(eval(c, "x.twice(4)"), "100");
     assert_eq!(eval(c, "log.join()"), "\"4\"");
     // The JavaScript exception comes out as itself.
-    assert_eq!(eval(c, "try { x.explode() } catch (e) { e instanceof SyntaxError && e.message }"), "\"from js\"");
+    assert_eq!(
+        eval(
+            c,
+            "try { x.explode() } catch (e) { e instanceof SyntaxError && e.message }"
+        ),
+        "\"from js\""
+    );
     // A trap is a RuntimeError, and the instance stays usable.
-    assert_eq!(eval(c, "try { x.trap() } catch (e) { e instanceof WebAssembly.RuntimeError }"), "true");
+    assert_eq!(
+        eval(
+            c,
+            "try { x.trap() } catch (e) { e instanceof WebAssembly.RuntimeError }"
+        ),
+        "true"
+    );
     assert_eq!(eval(c, "x.inc(1)"), "2");
 }
 
 #[test]
 fn link_and_compile_errors() {
     let c = &mut context();
-    run(c, r#"(module (import "env" "f" (func)))"#, "globalThis.m = new WebAssembly.Module(bytes);");
-    assert_eq!(eval(c, "try { new WebAssembly.Instance(m, { env: { f: 1 } }) } catch (e) { e instanceof WebAssembly.LinkError }"), "true");
-    assert_eq!(eval(c, "try { new WebAssembly.Instance(m) } catch (e) { e instanceof TypeError }"), "true");
-    assert_eq!(eval(c, "try { new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 9, 9])) } catch (e) { e instanceof WebAssembly.CompileError && e.name }"), "\"CompileError\"");
-    assert_eq!(eval(c, "WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))"), "true");
-    assert_eq!(eval(c, "WebAssembly.validate(new Uint8Array([1, 2, 3]))"), "false");
-    assert_eq!(eval(c, "JSON.stringify(WebAssembly.Module.imports(m))"), r#""[{\"module\":\"env\",\"name\":\"f\",\"kind\":\"function\"}]""#);
+    run(
+        c,
+        r#"(module (import "env" "f" (func)))"#,
+        "globalThis.m = new WebAssembly.Module(bytes);",
+    );
+    assert_eq!(
+        eval(
+            c,
+            "try { new WebAssembly.Instance(m, { env: { f: 1 } }) } catch (e) { e instanceof WebAssembly.LinkError }"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(
+            c,
+            "try { new WebAssembly.Instance(m) } catch (e) { e instanceof TypeError }"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(
+            c,
+            "try { new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 9, 9])) } catch (e) { e instanceof WebAssembly.CompileError && e.name }"
+        ),
+        "\"CompileError\""
+    );
+    assert_eq!(
+        eval(
+            c,
+            "WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(c, "WebAssembly.validate(new Uint8Array([1, 2, 3]))"),
+        "false"
+    );
+    assert_eq!(
+        eval(c, "JSON.stringify(WebAssembly.Module.imports(m))"),
+        r#""[{\"module\":\"env\",\"name\":\"f\",\"kind\":\"function\"}]""#
+    );
 }
 
 #[test]
@@ -132,7 +211,13 @@ fn tables_hold_exported_functions() {
     assert_eq!(eval(c, "x.t.get(1)"), "null");
     assert_eq!(eval(c, "x.t.set(1, x.f); x.t.get(1) === x.f"), "true");
     assert_eq!(eval(c, "x.callAt(1)"), "7");
-    assert_eq!(eval(c, "try { x.t.set(1, () => 1) } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(
+        eval(
+            c,
+            "try { x.t.set(1, () => 1) } catch (e) { e instanceof TypeError }"
+        ),
+        "true"
+    );
     assert_eq!(eval(c, "x.t.grow(3)"), "2");
     assert_eq!(eval(c, "x.t.length"), "5");
 }
@@ -150,10 +235,22 @@ fn memory64_and_bigint_addresses() {
         "globalThis.x = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;",
     );
     assert_eq!(eval(c, "x.size()"), "2n");
-    assert_eq!(eval(c, "new Uint8Array(x.mem.buffer, 70000, 1)[0] = 5; x.load(70000n)"), "5");
+    assert_eq!(
+        eval(
+            c,
+            "new Uint8Array(x.mem.buffer, 70000, 1)[0] = 5; x.load(70000n)"
+        ),
+        "5"
+    );
     assert_eq!(eval(c, "x.mem.grow(1n)"), "2n");
     assert_eq!(eval(c, "x.t.length"), "1n");
-    assert_eq!(eval(c, "new WebAssembly.Memory({ initial: 1n, address: 'i64' }).buffer.byteLength"), "65536");
+    assert_eq!(
+        eval(
+            c,
+            "new WebAssembly.Memory({ initial: 1n, address: 'i64' }).buffer.byteLength"
+        ),
+        "65536"
+    );
 }
 
 #[test]
@@ -173,8 +270,17 @@ fn imported_memory_and_globals() {
     assert_eq!(eval(c, "x.peek()"), "77");
     assert_eq!(eval(c, "x.g.value"), "3n");
     assert_eq!(eval(c, "x.g.value = 9n; x.g.value"), "9n");
-    assert_eq!(eval(c, "new WebAssembly.Global({ value: 'f64' }, 1.5).value"), "1.5");
-    assert_eq!(eval(c, "try { new WebAssembly.Global({ value: 'i32' }, 1).value = 2 } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(
+        eval(c, "new WebAssembly.Global({ value: 'f64' }, 1.5).value"),
+        "1.5"
+    );
+    assert_eq!(
+        eval(
+            c,
+            "try { new WebAssembly.Global({ value: 'i32' }, 1).value = 2 } catch (e) { e instanceof TypeError }"
+        ),
+        "true"
+    );
 }
 
 #[test]
