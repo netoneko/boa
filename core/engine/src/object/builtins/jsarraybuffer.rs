@@ -145,7 +145,7 @@ impl JsArrayBuffer {
     /// `ptr` must be non-null, aligned to 64 bytes, and valid for reads and writes of `len` bytes for
     /// as long as `owner` is alive or until the buffer is detached. Nothing else may read or write
     /// the region while JavaScript or Boa runs; the embedder may touch it only between calls into
-    /// the engine (for example while WebAssembly code runs on it).
+    /// the engine (for example while Wasm code runs on it).
     ///
     /// # Errors
     ///

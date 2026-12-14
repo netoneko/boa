@@ -273,14 +273,14 @@ impl ArrayBuffer {
     ///
     /// Boa never frees, resizes or moves the region; `owner` is dropped when the last buffer over it
     /// is collected. Such a buffer cannot be transferred, and only [`Self::detach`] with
-    /// `detach_key` detaches it (a WebAssembly `Memory` gives each `buffer` a key only it holds).
+    /// `detach_key` detaches it (a Wasm `Memory` gives each `buffer` a key only it holds).
     ///
     /// # Safety
     ///
     /// `ptr` must be non-null, aligned to 64 bytes, and valid for reads and writes of `len` bytes for
     /// as long as `owner` is alive or until the buffer is detached. Nothing else may read or write
     /// the region while JavaScript or Boa runs; the embedder may touch it only between calls into
-    /// the engine (for example while WebAssembly code runs on it).
+    /// the engine (for example while Wasm code runs on it).
     pub(crate) unsafe fn from_external(
         ptr: *mut u8,
         len: usize,
